@@ -321,7 +321,7 @@ struct VulkanVideoFrameCaptureCaps
 | Field | Meaning |
 |---|---|
 | `size` | Structure size used by the query. |
-| `maxConcurrentFrames` | Graphics-support ceiling for simultaneously retained frames; setup selects the supported operating capacity within that ceiling. |
+| `maxConcurrentFrames` | Admitted retained-frame count from the HAL for simultaneously retained frames. |
 | `maxResourcesPerFrame` | Maximum number of textures or image resources exposed for one frame. |
 | `supportsProtectedContent` | `0` in Firebolt Media 9. |
 | `supportsHdr` | `0` in Firebolt Media 9. |
