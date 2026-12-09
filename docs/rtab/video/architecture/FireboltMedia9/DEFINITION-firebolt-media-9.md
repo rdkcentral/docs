@@ -31,6 +31,7 @@ Firebolt Media 9 adds the following API features and behavior:
 - **Decode-error reporting deprecation.** Deprecates `setReportDecodeErrors()` in favor of selecting decode-error metrics. The existing operation retains its behavior. See §6.6.
 - **Persistent-license restore.** Adds a `loadSession()` overload that accepts a saved persistent session identifier. See §7.2.
 - **Persistent-license removal.** Adds `onLicenseRelease()` and defines the release-message and acknowledgement workflow using `removeKeySession()` and `updateSession()`. See §7.3.
+- **License-renewal URL.** Adds URL parameter to `onLicenseRenewal()` for consistency with OCDM behavior and other license callbacks. The old signature is retained for backward compatibility.
 - **Key-status values.** Adds `OUTPUT_DOWNSCALED` and `USABLE_IN_FUTURE`, and reports downscaled output using its dedicated status. See §7.4.
 - **Batch decryption control.** Adds pipeline-level `setBatchDecryption()`, disabled by default. See §8.
 - **Audio presentation delay.** Adds signed pipeline-level `setAudioDelay()` and `getAudioDelay()` to help compensate for delayed display when using video textures. See §9.
@@ -139,7 +140,7 @@ Priority `1` is the most important. On a platform that can mix only a limited nu
 | Read storage hashes and session limits | `getDrmStoreHash()`, `getKeyStoreHash()`, `getLdlSessionsLimit()` |
 | Clear DRM or key storage | `deleteDrmStore()`, `deleteKeyStore()` |
 
-`IMediaKeysClient` receives `onLicenseRequest()`, `onLicenseRenewal()` and `onKeyStatusesChanged()`.
+`IMediaKeysClient` receives `onLicenseRequest()`, `onLicenseRenewal()` (with URL) and `onKeyStatusesChanged()`.
 
 `KeySessionType` provides `TEMPORARY`, `PERSISTENT_LICENCE` and `PERSISTENT_RELEASE_MESSAGE`.
 
