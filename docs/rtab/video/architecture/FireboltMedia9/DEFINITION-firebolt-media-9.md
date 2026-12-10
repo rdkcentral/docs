@@ -1,6 +1,6 @@
 # Firebolt Media 9 — Client API Definition
 
-**Document version:** 0.1
+**Document version:** 0.2
 
 **Status:** Draft
 
@@ -29,7 +29,7 @@ Firebolt Media 9 adds the following API features and behavior:
 - **Video frame counters.** Adds `getFrameCounters()` with rendered, dropped and corrupted frame counts. The existing `getStats()` remains supported. See §6.5.
 - **Playback identification.** Adds `setPlaybackSessionId()` to associate measurements with an application-provided playback UUID. See §6.7.
 - **Decode-error reporting deprecation.** Deprecates `setReportDecodeErrors()` in favor of selecting decode-error metrics. The existing operation retains its behavior. See §6.6.
-- **Persistent-license restore.** Adds a `loadSession()` overload that accepts a saved persistent session identifier. See §7.2.
+- **Persistent-license restore.** Defines results for the existing `loadSession(keySessionId, cdmKeySessionId)` operation, which restores a persistent session from its saved identifier, and adds `SESSION_NOT_FOUND`. See §7.2.
 - **Persistent-license removal.** Adds `onLicenseRelease()` and defines the release-message and acknowledgement workflow using `removeKeySession()` and `updateSession()`. See §7.3.
 - **License-renewal URL.** Adds URL parameter to `onLicenseRenewal()` for consistency with OCDM behavior and other license callbacks. The old signature is retained for backward compatibility.
 - **Key-status values.** Adds `OUTPUT_DOWNSCALED` and `USABLE_IN_FUTURE`, and reports downscaled output using its dedicated status. See §7.4.
@@ -131,7 +131,7 @@ Priority `1` is the most important. On a platform that can mix only a limited nu
 | Create a key session | `createKeySession()` |
 | Request a license | `generateRequest()` |
 | Supply a license response | `updateSession()` |
-| Load an existing live session | `loadSession(keySessionId)` |
+| Restore a session from its saved CDM key session identifier | `loadSession(keySessionId, cdmKeySessionId)` |
 | Select or test a key | `selectKeyId()`, `containsKey()` |
 | Supply a DRM header | `setDrmHeader()` |
 | Close, remove or release a session handle | `closeKeySession()`, `removeKeySession()`, `releaseKeySession()` |
@@ -672,20 +672,19 @@ The saved identifier is opaque: store and return it unchanged. The integer `keyS
 
 ### 7.2 Restore using the saved identifier
 
-`IMediaKeys` retains the existing operation and adds an overload:
+`IMediaKeys` retains the Firebolt Media 8 operation. It adds no new function:
 
 ```cpp
-virtual MediaKeyErrorStatus loadSession(int32_t keySessionId) = 0;
-
-virtual MediaKeyErrorStatus loadSession(
-    int32_t keySessionId, const std::string &persistentSessionId);
+virtual MediaKeyErrorStatus loadSession(int32_t keySessionId, const std::string &cdmKeySessionId) = 0;
 ```
+
+The `cdmKeySessionId` argument is the saved persistent identifier that `getCdmKeySessionId()` returned (§7.1).
 
 To restore:
 
 1. Create `IMediaKeys` for the same key system.
 2. Create a fresh `PERSISTENT_LICENCE` session and obtain its new `keySessionId`.
-3. Call the added overload with that handle and the saved persistent identifier.
+3. Call `loadSession()` with that handle and the saved persistent identifier.
 4. On `OK`, use the restored session without a new license acquisition.
 
 | `MediaKeyErrorStatus` | Application meaning |
@@ -699,7 +698,7 @@ To restore:
 
 A load attempt initializes the handle even when no stored data is found. After `SESSION_NOT_FOUND`, create a new handle before requesting a new license or trying another saved identifier.
 
-The persistent identifier is supplied to `loadSession()`. Content initialization data continues to belong to `generateRequest()`.
+The persistent identifier is the `cdmKeySessionId` argument of `loadSession()`. Content initialization data continues to belong to `generateRequest()`.
 
 ### 7.3 Remove a persistent license completely
 
@@ -799,6 +798,13 @@ New capture, metric and timing operations can be unavailable on older middleware
 | Document version | Date | Summary |
 |---|---|---|
 | 0.1 | 2026-11-25 | First draft of this document, covering the Firebolt Media 8 API and Firebolt Media 9 additions and changes. |
+| 0.2 | 2026-12-10 | Corrects the persistent-license restore description to use the existing `loadSession(keySessionId, cdmKeySessionId)` operation. |
+
+### What changed in version 0.2
+
+- Removed the `loadSession()` overload from §7.2 and the summary. The `v1.0.0` header already declares `loadSession(int32_t, const std::string &)`, so the overload cannot coexist.
+- Described restore with the existing operation, and kept the added `SESSION_NOT_FOUND` result.
+- Corrected the `loadSession()` row of the retained-operations table.
 
 ### What changed in version 0.1
 
