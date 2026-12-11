@@ -1,6 +1,6 @@
 # Firebolt Media 9 — Client API Definition
 
-**Document version:** 0.2
+**Document version:** 0.3
 
 **Status:** Draft
 
@@ -25,7 +25,7 @@ The declaration excerpts below show members of the named interfaces. Parameter t
 Firebolt Media 9 adds the following API features and behavior:
 
 - **Video texturing.** Adds an optional pipeline output type for applications that need video as GL textures or Vulkan images. Applications select this output through typed capture objects and pipeline attachment and detachment operations. Video-plane output and `setVideoWindow()` remain supported. See §5.
-- **Media metrics.** Adds `setMetricSubscription()`, `notifyMetric()` and `notifyEventsMissed()` for selecting measurements, receiving observations and detecting lost notifications. See §§6.1–6.4.
+- **Media metrics.** Adds `setMetricSubscription()`, `notifyMetric()` and `notifyEventsMissed()` for selecting measurements, receiving observations and detecting lost notifications. Removes `AUDIO_FRAME_DROP` and reserves value 2. `AUDIO_GAP` reports missing rendered audio. See §§6.1–6.4.
 - **Video frame counters.** Adds `getFrameCounters()` with rendered, dropped and corrupted frame counts. The existing `getStats()` remains supported. See §6.5.
 - **Playback identification.** Adds `setPlaybackSessionId()` to associate measurements with an application-provided playback UUID. See §6.7.
 - **Decode-error reporting deprecation.** Deprecates `setReportDecodeErrors()` in favor of selecting decode-error metrics. The existing operation retains its behavior. See §6.6.
@@ -481,7 +481,7 @@ Selection is valid before or after `load()` and in every state except `FAILURE`.
 enum class MetricType : uint32_t
 {
     VIDEO_FRAME_DROP = 1,
-    AUDIO_FRAME_DROP = 2,
+    // Value 2 is reserved and must not be reused.
     VIDEO_DECODE_ERROR = 3,
     AUDIO_DECODE_ERROR = 4,
     VIDEO_FRAME_REPEAT = 5,
@@ -500,14 +500,13 @@ enum class MetricPhase : uint32_t
 | Type | Meaning | Notification form |
 |---|---|---|
 | `VIDEO_FRAME_DROP` | A frame eligible for presentation was discarded, including before decoding or after missing its display deadline. | One `OCCURRENCE` per affected frame. |
-| `AUDIO_FRAME_DROP` | Decoded audio was discarded by the decoder or arrived too late for output. | One `OCCURRENCE` per affected frame or sample. |
 | `VIDEO_DECODE_ERROR` | Decoder failure or corruption affecting a video frame. | One `OCCURRENCE` per affected frame. |
 | `AUDIO_DECODE_ERROR` | Decoder failure or corruption affecting an audio frame. | One `OCCURRENCE` per affected frame. |
 | `VIDEO_FRAME_REPEAT` | Previous frame reused because the next frame was unavailable. | `STARTED`, then `RESOLVED`. |
-| `AUDIO_GAP` | Output substituted for missing decoded audio. | `STARTED`, then `RESOLVED`. |
+| `AUDIO_GAP` | A gap in rendered audio, whatever the cause, including underrun, decode error or audio removed by the device. | `STARTED`, then `RESOLVED`. |
 | `BUFFER_UNDERFLOW` | Decoder has insufficient input data. | `STARTED`, then `RESOLVED`. |
 
-Frames removed by seek, source flush, end-of-stream cleanup or source reconfiguration are excluded from video drops. Regular frame repetition used to match display cadence is excluded from repeat observations. Silence present in the content is excluded from audio gaps.
+Frames removed by seek, source flush, end-of-stream cleanup or source reconfiguration are excluded from video drops. Regular frame repetition used to match display cadence is excluded from repeat observations. Silence present in the content and gaps that Middleware announces to the sink in advance are excluded from audio gaps. Gaps during seek, flush or rate-change position establishment are also excluded.
 
 ### 6.2 Receive observations
 
@@ -536,7 +535,7 @@ Every event identifies its type, phase and attached source. Both observation tim
 
 `presentationTimeStampNs`, when present, identifies the affected stream position. For a single occurrence, it is the affected frame/sample timestamp when known, otherwise the best current stream timestamp. Multiple observations can therefore have the same timestamp.
 
-For a repeated-frame or audio-gap interval, the stream timestamp identifies the repeated or substituted frame. Optional values can be zero; presence is separate from value.
+For a repeated-frame or audio-gap interval, the stream timestamp identifies the repeated video frame or first missing audio frame. Optional values can be zero; presence is separate from value.
 
 | Types | Phase | Required additional fields | Optional field |
 |---|---|---|---|
@@ -546,7 +545,7 @@ For a repeated-frame or audio-gap interval, the stream timestamp identifies the 
 | Buffer underflow | `STARTED` | None | `presentationTimeStampNs` |
 | Buffer underflow | `RESOLVED` | `durationNs` | `presentationTimeStampNs` |
 
-For video repeat and audio gap, `count` is the number of repeated or substituted frames. `durationNs` is the interval duration. Other field combinations are discarded without affecting playback.
+For a video-repeat interval, `count` is the number of repeated frames. For an audio gap, `count` is the number of missing audio frames and `durationNs` is the length of audio missing from the output. This duration equals the elapsed duration of substituted silence. If the device removes audio without silence, it equals the missing frame count multiplied by the frame duration. Other field combinations are discarded without affecting playback.
 
 Notifications arrive on the normal pipeline-callback thread, in acceptance order for that pipeline. Override these callbacks to consume the selected metrics.
 
@@ -616,7 +615,7 @@ The existing `getStats(sourceId, renderedFrames, droppedFrames)` remains support
 
 ### 6.6 Capture restrictions and retained callbacks
 
-Capture pipelines report observations available before video reaches the application: decode errors, audio drops, audio gaps and underflow. Drops or repeats introduced by application composition are measured by the application.
+Capture pipelines report observations available before video reaches the application: decode errors, audio gaps and underflow. Drops or repeats introduced by application composition are measured by the application.
 
 `getFrameCounters()` returns `false` for capture pipelines because final video presentation takes place in the application.
 
@@ -799,6 +798,13 @@ New capture, metric and timing operations can be unavailable on older middleware
 |---|---|---|
 | 0.1 | 2026-11-25 | First draft of this document, covering the Firebolt Media 8 API and Firebolt Media 9 additions and changes. |
 | 0.2 | 2026-12-10 | Corrects the persistent-license restore description to use the existing `loadSession(keySessionId, cdmKeySessionId)` operation. |
+| 0.3 | 2026-12-11 | Removes `AUDIO_FRAME_DROP`, reserves value 2 and defines rendered-audio gap metrics. |
+
+### What changed in version 0.3
+
+- Removed `AUDIO_FRAME_DROP` and reserved value 2 without changing the other metric values.
+- Defined `AUDIO_GAP` for any gap in rendered audio, its exclusions, and its missing-frame count and duration.
+- Updated capture-pipeline and Netflix mappings for audio gaps.
 
 ### What changed in version 0.2
 
