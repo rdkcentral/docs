@@ -545,7 +545,7 @@ For a repeated-frame or audio-gap interval, the stream timestamp identifies the 
 | Buffer underflow | `STARTED` | None | `presentationTimeStampNs` |
 | Buffer underflow | `RESOLVED` | `durationNs` | `presentationTimeStampNs` |
 
-For a video-repeat interval, `count` is the number of repeated frames. For an audio gap, `count` is the number of missing audio frames and `durationNs` is the length of audio missing from the output. This duration equals the elapsed duration of substituted silence. If the device removes audio without silence, it equals the missing frame count multiplied by the frame duration. Other field combinations are discarded without affecting playback.
+For a video-repeat interval, `count` is the number of repeated frames and `durationNs` is the interval duration. For a buffer-underflow interval, `durationNs` is the interval duration. For an audio gap, `count` is the number of missing audio frames and `durationNs` is the length of audio missing from the output. This duration equals the elapsed duration of substituted silence. If the device removes audio without silence, it equals the missing frame count multiplied by the frame duration. Other field combinations are discarded without affecting playback.
 
 Notifications arrive on the normal pipeline-callback thread, in acceptance order for that pipeline. Override these callbacks to consume the selected metrics.
 
