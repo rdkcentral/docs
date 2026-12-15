@@ -1,6 +1,6 @@
 # Firebolt Media 9 — Client API Definition
 
-**Document version:** 0.3
+**Document version:** 0.4
 
 **Status:** Draft
 
@@ -219,7 +219,7 @@ This is an additional pipeline output type. Pipelines using video-plane output r
 
 Each pipeline supports one video source and one capture. Each capture is attached to at most one pipeline at a time. Separate pipelines can provide one capture output and one video-plane output.
 
-Capture supports clear content and 8-bit standard-dynamic-range output. `supportsProtectedContent` and `supportsHdr` are both `0`. Higher-bit-depth sources are reduced to 8-bit output by the capture path.
+Capture supports clear content and 8-bit standard-dynamic-range output. Higher-bit-depth sources are reduced to 8-bit output by the capture path.
 
 ### 5.2 Create a typed capture
 
@@ -296,9 +296,6 @@ struct VideoFrameCaptureCaps
 {
     uint32_t size{sizeof(VideoFrameCaptureCaps)};
     uint32_t maxConcurrentFrames;
-    uint32_t maxResourcesPerFrame;
-    uint32_t supportsProtectedContent;
-    uint32_t supportsHdr;
     uint32_t reserved_0;
 };
 
@@ -322,10 +319,7 @@ struct VulkanVideoFrameCaptureCaps
 | Field | Meaning |
 |---|---|
 | `size` | Structure size used by the query. |
-| `maxConcurrentFrames` | Admitted retained-frame count from the HAL for simultaneously retained frames. |
-| `maxResourcesPerFrame` | Maximum number of textures or image resources exposed for one frame. |
-| `supportsProtectedContent` | `0` in Firebolt Media 9. |
-| `supportsHdr` | `0` in Firebolt Media 9. |
+| `maxConcurrentFrames` | Admitted retained-frame count N for simultaneously retained frames. Rialto selects N within the range the HAL reports and passes N to the HAL pool creation. |
 | `supportedFormats` | Vulkan formats supported by the capture. |
 | `reserved_0`, `reserved_1` | Reserved fields; set to zero. |
 
@@ -395,13 +389,13 @@ virtual uint32_t visibleHeight() const = 0;
 | Property | Application meaning |
 |---|---|
 | `frameIndex()` | Reusable backing index. Use `changed` to detect a new selection rather than treating this index as a unique frame identifier. |
-| `numResources()` | Number of textures or images making up the picture. |
-| `layout()` | How those resources represent colour and alpha. |
+| `numResources()` | Number of textures or images making up the picture. The client library derives it from the frame dimensions. |
+| `layout()` | How those resources represent colour and alpha. The client library derives it from the frame dimensions. |
 | `presentationTimeStampNs()` | Selected frame's presentation timestamp in nanoseconds. |
 | `textureWidth()`, `textureHeight()` | Backing dimensions, including padding. |
 | `visibleWidth()`, `visibleHeight()` | Current visible content dimensions. |
 
-`GraphicsTextureLayout::RGBA` uses one resource: RGB for colour and A for alpha. `RGBA_SEPARATE_ALPHA` uses two resources: resource 0 RGB for colour and resource 1 R for alpha.
+`GraphicsTextureLayout::RGBA` uses one resource for a single-height frame: RGB for colour and A for alpha. `RGBA_SEPARATE_ALPHA` uses two resources for a double-height frame: resource 0 RGB for colour and resource 1 R for alpha. The client library derives each frame's layout and resource count from that frame's dimensions. The server does not supply a resource count.
 
 GL frames expose:
 
@@ -799,6 +793,13 @@ New capture, metric and timing operations can be unavailable on older middleware
 | 0.1 | 2026-11-25 | First draft of this document, covering the Firebolt Media 8 API and Firebolt Media 9 additions and changes. |
 | 0.2 | 2026-12-10 | Corrects the persistent-license restore description to use the existing `loadSession(keySessionId, cdmKeySessionId)` operation. |
 | 0.3 | 2026-12-11 | Removes `AUDIO_FRAME_DROP`, reserves value 2 and defines rendered-audio gap metrics. |
+| 0.4 | 2026-12-15 | Corrects the texture-resource description and removes `maxResourcesPerFrame`, `supportsProtectedContent` and `supportsHdr` from `VideoFrameCaptureCaps`. The format is carried per frame by `layout()` and `numResources()`. |
+
+### What changed in version 0.4
+
+- Stated that the client library derives `numResources()` and `layout()` for each frame from that frame's dimensions. A single-height frame has one resource and layout `RGBA`. A double-height frame has two resources and layout `RGBA_SEPARATE_ALPHA`.
+- Removed `maxResourcesPerFrame`, `supportsProtectedContent` and `supportsHdr` from `VideoFrameCaptureCaps`. Protected content and HDR capture are not needed. The format is carried per frame by `layout()` and `numResources()`.
+- Stated that the server does not supply a resource count.
 
 ### What changed in version 0.3
 
