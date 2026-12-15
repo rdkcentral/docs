@@ -5,7 +5,7 @@ This page provides Licensing and Copyright Guidelines for adding code to the RDK
 
 A list of approved licenses and unapproved licenses for included snippets may be accessed [here](https://github.com/rdkcentral/docs/wiki/ROG_LicenseApprovals) 
 
-**AI Generated Code:** Contributions generated in whole or in part by AI must meet the terms of the [RDKM AI Contribution Policy](https://github.com/rdkcentral/docs/wiki/RDKM AI Contribution Policy) 
+**AI Generated Code:** Contributions generated in whole or in part by AI must meet the terms of the [RDKM AI Contribution Policy](https://github.com/rdkcentral/docs/wiki/RDKM_AI_Contribution_Policy) 
 
 ---
 ## Table of Contents <a id="table-of-contents"></a>
