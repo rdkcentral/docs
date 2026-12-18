@@ -1,6 +1,6 @@
 # Firebolt Media 9 — Client API Definition
 
-**Document version:** 0.4
+**Document version:** 0.5
 
 **Status:** Draft
 
@@ -24,7 +24,7 @@ The declaration excerpts below show members of the named interfaces. Parameter t
 
 Firebolt Media 9 adds the following API features and behavior:
 
-- **Video texturing.** Adds an optional pipeline output type for applications that need video as GL textures or Vulkan images. Applications select this output through typed capture objects and pipeline attachment and detachment operations. Video-plane output and `setVideoWindow()` remain supported. See §5.
+- **Video texturing.** Adds an optional pipeline output type for applications that need video as GL textures or Vulkan images. Applications select this output through typed capture objects and pipeline attachment. Video-plane output and `setVideoWindow()` remain supported. See §5.
 - **Media metrics.** Adds `setMetricSubscription()`, `notifyMetric()` and `notifyEventsMissed()` for selecting measurements, receiving observations and detecting lost notifications. Removes `AUDIO_FRAME_DROP` and reserves value 2. `AUDIO_GAP` reports missing rendered audio. See §§6.1–6.4.
 - **Video frame counters.** Adds `getFrameCounters()` with rendered, dropped and corrupted frame counts. The existing `getStats()` remains supported. See §6.5.
 - **Playback identification.** Adds `setPlaybackSessionId()` to associate measurements with an application-provided playback UUID. See §6.7.
@@ -173,7 +173,7 @@ Obtain each factory with its `createFactory()` operation. Use `createMediaPipeli
 
 `allSourcesAttached()` succeeds once per pipeline object. Repeating `load()` does not allow a second successful source-set setup. Create a new pipeline when a new source set is required.
 
-Setup completes asynchronously. `IDLE` is reported after the first `pause()` or `play()` begins setup; a successful `allSourcesAttached()` call alone is not an `IDLE` notification.
+Setup completes asynchronously. After `allSourcesAttached()` returns, the server completes source setup and drives the pipeline to `PAUSED`. `IDLE` is reported when source setup is complete, before `PAUSED`. Media requests start after `PAUSED`.
 
 ### 4.2 Respond to media requests
 
@@ -192,8 +192,8 @@ If `addSegment()` returns `NO_SPACE`, retain the unaccepted sample and call `hav
 | `PlaybackState` | Application meaning |
 |---|---|
 | `UNKNOWN` | Setup has not yet produced a public playback-state notification. |
-| `IDLE` | Initial source setup has completed. |
-| `PAUSED` | Playback is paused. |
+| `IDLE` | Source setup is complete. The server moves the pipeline to `PAUSED` next. |
+| `PAUSED` | Playback is paused. On the initial transition the decoder and sink are ready and no media has been requested. After a seek, the new position is prerolled. |
 | `PLAYING` | Playback is running. |
 | `SEEKING` | A seek is in progress. |
 | `SEEK_DONE` | The flushing seek call succeeded; preparation of the new media follows. |
@@ -217,7 +217,7 @@ Applications that need video texturing use the frame-capture API to receive a pi
 
 This is an additional pipeline output type. Pipelines using video-plane output retain their existing behavior and `setVideoWindow()` control. When an application attaches a capture, that pipeline delivers video through the capture rather than the video plane.
 
-Each pipeline supports one video source and one capture. Each capture is attached to at most one pipeline at a time. Separate pipelines can provide one capture output and one video-plane output.
+Each pipeline supports one video source and one capture. Each capture is attached to one pipeline for its lifetime and cannot be reused with another pipeline. Separate pipelines can provide one capture output and one video-plane output.
 
 Capture supports clear content and 8-bit standard-dynamic-range output. Higher-bit-depth sources are reduced to 8-bit output by the capture path.
 
@@ -249,7 +249,6 @@ Keep the supplied EGL display and contexts sharing the supplied graphics resourc
 ```cpp
 virtual bool attachVideoFrameCapture(
     const std::shared_ptr<IVideoFrameCapture> &videoFrameCapture);
-virtual bool detachVideoFrameCapture();
 ```
 
 Application setup order:
@@ -261,35 +260,35 @@ Application setup order:
 5. Call `allSourcesAttached()` and check its result.
 6. Query capture capabilities after successful setup, then prepare or start playback.
 
-`attachVideoFrameCapture()` returns `false` at an invalid time, for a null or unsuitable capture, when a capture is already attached, or when the feature is unsupported. The pipeline retains a reference to the attached capture.
+`attachVideoFrameCapture()` returns `false` in every state except UNKNOWN (loaded) before `allSourcesAttached()`. It also returns `false` for a null or unsuitable capture, when a capture is already attached, when the capture was attached to any pipeline before, or when the feature is unsupported. The pipeline retains a reference to the attached capture until pipeline destruction.
 
-With capture attached, `allSourcesAttached()` checks the video source, declared maximum dimensions and capture support before returning success. A setup failure returns `false` and leaves source setup available for another attempt. Correct the configuration or detach capture before retrying.
+With a capture attached, `allSourcesAttached()` returns `false` for these early checks: an encrypted video source, no SoC support for capture, insufficient capacity, or a video-sink override. It does not wait for the capture hardware. Checks that need the hardware run after the pipeline reaches `PAUSED`, where the capture pool is created. A failure after the early checks is reported as `FAILURE`. It is terminal. `allSourcesAttached()` cannot be called again, and the capture cannot be reused, so the application creates a new pipeline and a new capture.
 
-Successful capture setup does not change the asynchronous playback preparation described in §4.1. Without capture attached, source setup retains Firebolt Media 8 behavior.
+Every pipeline, with or without a capture, is driven to `PAUSED` after `allSourcesAttached()`. This differs from Firebolt Media 8, where preparation starts with the first `pause()` or `play()`.
+
+In a capture pipeline, `play()` and `renderFrame()` return `false` until the capture pool is configured, which happens when the pipeline reaches `PAUSED`. `renderFrame()` advances the decoder by one frame. With a capture attached, it makes that frame available for capture. The name is retained.
 
 `setVideoWindow()` returns `false` while capture is attached. Use application graphics to position capture output.
 
-`detachVideoFrameCapture()` is valid after `load()` and before successful `allSourcesAttached()`, or in `STOPPED`. Detachment during playback returns `false`. Pipeline destruction detaches automatically.
+`stop()`, `FAILURE` or pipeline destruction ends delivery. After that, `acquireCurrentFrame()` returns a null frame. Late releases are still accepted.
 
-A capture can be reused with a new pipeline after it has been released from the previous pipeline. Frames already acquired remain valid across stop, detachment and pipeline destruction while the application retains them.
+A capture cannot be attached to another pipeline, even after the first pipeline stops or is destroyed. Frames already acquired remain valid across stop, failure and pipeline destruction while the application retains them.
 
 ### 5.4 Query capabilities
 
 The typed capture interfaces provide:
 
 ```cpp
-virtual VideoFrameCaptureStatus getCapabilities(
-    GLVideoFrameCaptureCaps &out, VideoFrameCaptureStatus &status) const = 0;
+virtual VideoFrameCaptureStatus getCapabilities(GLVideoFrameCaptureCaps &out) const = 0;
 ```
 
 ```cpp
-virtual VideoFrameCaptureStatus getCapabilities(
-    VulkanVideoFrameCaptureCaps &out, VideoFrameCaptureStatus &status) const = 0;
+virtual VideoFrameCaptureStatus getCapabilities(VulkanVideoFrameCaptureCaps &out) const = 0;
 ```
 
-The first declaration belongs to `IGLVideoFrameCapture`; the second belongs to `IVulkanVideoFrameCapture`. Both the return value and the `status` output parameter carry the query result. Use the capability data after a successful query.
+The first declaration belongs to `IGLVideoFrameCapture`; the second belongs to `IVulkanVideoFrameCapture`. The return value carries the query result. Use the capability data after a successful query.
 
-Query after the capture is attached and `allSourcesAttached()` has completed successfully. An earlier query returns `SESSION_NOT_READY`.
+Query after the pipeline reaches `PAUSED` with the capture attached. Before `PAUSED`, the query returns `SESSION_NOT_READY` without a server call.
 
 ```cpp
 struct VideoFrameCaptureCaps
@@ -326,7 +325,7 @@ struct VulkanVideoFrameCaptureCaps
 `VideoFrameCaptureStatus` retains this declaration order:
 
 ```cpp
-enum class VideoFrameCaptureStatus
+enum class VideoFrameCaptureStatus : uint32_t
 {
     OK,
     NO_NEW_FRAME,
@@ -400,8 +399,8 @@ virtual uint32_t visibleHeight() const = 0;
 GL frames expose:
 
 ```cpp
-virtual uint32_t textureTarget() const = 0;
-virtual const std::vector<uint32_t> &textureIds() const = 0;
+virtual GLenum textureTarget() const = 0;
+virtual const std::vector<GLuint> &textureIds() const = 0;
 ```
 
 Vulkan frames expose:
@@ -449,9 +448,9 @@ When using video textures, application graphics and display can add delay. Audio
 | `SEEKING` / `SEEK_DONE` | Current selection is cleared; acquisition returns null until a new frame is selected. Previously retained frames remain valid. |
 | Video-source flush | Clears the current selection until a new frame is selected. |
 | `END_OF_STREAM` | Last selected frame remains current. |
-| `STOPPED`, `FAILURE`, detachment or pipeline destruction | New delivery ends. Acquisition returns null; previously retained frames remain valid through their final use. |
+| `STOPPED`, `FAILURE` or pipeline destruction | New delivery ends. Acquisition returns null; previously retained frames remain valid through their final use. Late releases are accepted. |
 
-Attachment and detachment timing is defined in §5.3. Capture continues while its pipeline exists; when media stops, no new frames are produced.
+Attachment timing is defined in §5.3. Capture continues while its pipeline exists; when media stops, no new frames are produced.
 
 A supported resolution or backing change preserves the total retention capacity established at setup, including older retained frames. A change that cannot be supported ends capture for that session while older retained frames remain valid and normal playback continues. Create a new pipeline for a source configuration outside the declared requirements.
 
