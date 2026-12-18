@@ -182,11 +182,19 @@ Steps 1 to 5 are the same in Firebolt Media 8 and Firebolt Media 9.
 
 **Firebolt Media 9 (this document).** The server prepares the pipeline. The application waits for the notifications.
 
-6. Do not call `pause()` or `play()` to start setup. After `allSourcesAttached()` returns, the server completes source setup and drives the pipeline to `PAUSED`.
-7. The server reports `IDLE` when source setup is complete, and then `PAUSED`. Media requests start after `PAUSED`. Handle the state and media-data callbacks.
+6. Do not call `pause()` or `play()` to start setup. After `allSourcesAttached()` returns `true`, the server completes source setup and tries to drive the pipeline to `PAUSED`.
+7. The server reports `IDLE` when source setup is complete. It then reports `PAUSED`, or `FAILURE` if setup fails. Handle both callbacks, so that the application does not wait for `PAUSED` indefinitely. After `FAILURE`, destroy the pipeline. Media requests start after `PAUSED`. Handle the media-data callbacks.
 8. Call `play()` after `PAUSED` to start playback.
 
-Applications written for Firebolt Media 8 keep working. `pause()` while the pipeline is in `PAUSED` has no effect, and `pause()` followed by `play()` works as before. In a capture pipeline, `play()` returns `false` until the capture pool is configured. The application receives `PAUSED` only after that (see §5.3). Section 4.3 labels the `IDLE` and `PAUSED` descriptions for each version.
+**Early `pause()` and `play()` (Firebolt Media 9).** An application written for Firebolt Media 8 can call `pause()` or `play()` directly after `allSourcesAttached()`, including back to back. It does not need to wait for `IDLE` or `PAUSED`, and it does not need to retry. The server runs these commands in the order received, and each one sets the target state:
+
+- `pause()` requests `PAUSED`, which is also the server's own target. While the pipeline is in `PAUSED`, `pause()` has no effect.
+- `play()` requests `PLAYING`. The pipeline passes through `PAUSED`, and the server reports `PAUSED` before `PLAYING`.
+- The last command received sets the target state. `pause()` followed by `play()` ends in `PLAYING`.
+- Media requests start after `PAUSED` in every case. In Firebolt Media 8 they start at `IDLE`. An application must not expect a media request before `PAUSED`.
+- `renderFrame()` returns `false` until the pipeline has received its first video frame, because the initial `PAUSED` now comes before any media. An application written for Firebolt Media 8 that calls `renderFrame()` right after the initial `PAUSED` receives `false`. It waits for `notifyFirstFrameReceived()` for the video source and calls `renderFrame()` again. After a seek, `PAUSED` means that the new position is prerolled, and `renderFrame()` works as in Firebolt Media 8.
+
+In a capture pipeline, `play()` returns `false` until the capture pool is configured. The application receives `PAUSED` only after that (see §5.3). An application that calls `play()` early in a capture pipeline receives `false` and calls it again after `PAUSED`. Capture is new in Firebolt Media 9, so no Firebolt Media 8 application is affected. Section 4.3 labels the `IDLE` and `PAUSED` descriptions for each version.
 
 ### 4.2 Respond to media requests
 
@@ -205,14 +213,14 @@ If `addSegment()` returns `NO_SPACE`, retain the unaccepted sample and call `hav
 | `PlaybackState` | Application meaning |
 |---|---|
 | `UNKNOWN` | Setup has not yet produced a public playback-state notification. |
-| `IDLE` | Source setup is complete. Firebolt Media 8: the first `pause()` or `play()` started setup, and media requests have started. Firebolt Media 9: the server started setup, and moves the pipeline to `PAUSED` next. |
-| `PAUSED` | Playback is paused. On the initial transition, Firebolt Media 8 reports `PAUSED` after the first media is prerolled. Firebolt Media 9 reports it when the decoder and sink are ready, before any media is requested. After a seek, both versions report `PAUSED` when the new position is prerolled. |
+| `IDLE` | Source setup is complete. Firebolt Media 8: the first `pause()` or `play()` started setup, and media requests have started. Firebolt Media 9: the server started setup, and next reports `PAUSED`, or `FAILURE` if setup fails. |
+| `PAUSED` | Playback is paused. On the initial transition, Firebolt Media 8 reports `PAUSED` after the first media is prerolled. Firebolt Media 9 reports it when the decoder and sink are ready, before any media is requested. This depends on setup succeeding: if setup fails, the application receives `FAILURE` and no initial `PAUSED`. After a seek, both versions report `PAUSED` when the new position is prerolled. |
 | `PLAYING` | Playback is running. |
 | `SEEKING` | A seek is in progress. |
 | `SEEK_DONE` | The flushing seek call succeeded; preparation of the new media follows. |
 | `END_OF_STREAM` | Playback reached the end of the stream. |
 | `STOPPED` | Playback has stopped. |
-| `FAILURE` | The pipeline has failed. |
+| `FAILURE` | The pipeline has failed. In Firebolt Media 9, `FAILURE` can replace the initial `PAUSED` after `allSourcesAttached()` returns `true`. Capture setup is one cause (§5.3). The application destroys the pipeline. |
 
 Use `notifyPlaybackState()` to follow state changes. `setPosition()` seeks and clears queued media and outstanding requests. After `SEEK_DONE`, playback prepares the new position and returns to `PAUSED`, then to `PLAYING` if playback was running.
 
@@ -271,7 +279,7 @@ Application setup order:
 3. Attach the capture before `allSourcesAttached()`.
 4. Attach a clear video source. Source attachment may occur before or after capture attachment.
 5. Call `allSourcesAttached()` and check its result.
-6. Wait for `PAUSED`. Query capture capabilities, and then call `play()` to start playback.
+6. Wait for `PAUSED` or `FAILURE`. Capture setup can still fail after `allSourcesAttached()` returns `true`, and then the application receives `FAILURE` and not `PAUSED`. On `PAUSED`, query capture capabilities and call `play()` to start playback. On `FAILURE`, destroy the pipeline and the capture.
 
 `attachVideoFrameCapture()` returns `false` in every state except UNKNOWN (loaded) before `allSourcesAttached()`. It also returns `false` for a null or unsuitable capture, when a capture is already attached, when the capture was attached to any pipeline before, or when the feature is unsupported. The pipeline retains a reference to the attached capture until pipeline destruction.
 
@@ -281,13 +289,18 @@ An early rejection does not use up the one successful call. The pipeline stays i
 
 Checks that need the hardware run when the pipeline reaches `PAUSED`, where the capture pool is created. The server completes them before it sends `PAUSED` to the client. A failure after the early checks is reported as `FAILURE`. It is terminal. `allSourcesAttached()` cannot be called again, and the capture cannot be reused, so the application creates a new pipeline and a new capture.
 
-There is no detach operation. To use video-plane output after a rejection or a failure, the application creates a new pipeline without a capture and uses `setVideoWindow()`. To try capture again, it creates a new pipeline and a new capture.
+There is no detach operation. To switch to video-plane output, the application creates a new pipeline without a capture and uses `setVideoWindow()`.
 
 After an accepted `allSourcesAttached()` call, `PAUSED` is the normal path: every pipeline, with or without a capture, is driven to `PAUSED`. This differs from Firebolt Media 8, where preparation starts with the first `pause()` or `play()`.
 
-**Readiness at `PAUSED`.** In a capture pipeline, the initial `notifyPlaybackState(PAUSED)` callback guarantees that the capture is ready. The server creates the pool, and the client library holds the pool metadata, before the application receives `PAUSED`. When the application receives the initial `PAUSED`, `getCapabilities()`, `play()` and `renderFrame()` are ready. The application needs no other signal. If pool creation or the metadata fetch fails, the application receives `FAILURE` and not `PAUSED`. Before the initial `PAUSED`, `getCapabilities()` returns `SESSION_NOT_READY` without a server call, and `play()` and `renderFrame()` return `false`. A `play()` or `renderFrame()` call that arrives after the pool exists, but before the application receives `PAUSED`, succeeds. The application SHOULD wait for `PAUSED` before it relies on capture operations. Later `PAUSED` notifications, for example after a seek, do not change the pool.
+**Readiness at `PAUSED`.** In a capture pipeline, the server creates the pool before it sends `PAUSED`, and the client library fetches the pool metadata before it forwards `PAUSED` to the application. If pool creation or the metadata fetch fails, the application receives `FAILURE` and not `PAUSED`. Two conditions gate the capture operations:
 
-In a capture pipeline, `play()` and `renderFrame()` return `false` until the capture pool is configured, which happens before the application receives the initial `PAUSED`. `renderFrame()` advances the decoder by one frame. With a capture attached, it makes that frame available for capture. The name is retained.
+- `getCapabilities()` is ready when the application receives the initial `notifyPlaybackState(PAUSED)` callback. Before the callback, the client library returns `SESSION_NOT_READY` without a server call.
+- `play()` and `renderFrame()` are ready when the server has configured the pool. Until then, the server returns `false`. The pool exists a short time before the application receives `PAUSED`, so a call that arrives in that window succeeds. The application SHOULD still wait for `PAUSED` before it relies on capture operations.
+
+Later `PAUSED` notifications, for example after a seek, do not change the pool.
+
+In a capture pipeline, `play()` and `renderFrame()` return `false` until the capture pool is configured, which happens before the application receives the initial `PAUSED`. `renderFrame()` advances the decoder by one frame. With a capture attached, it makes that frame available for capture. The name is retained. Pool readiness does not mean that a frame exists: `renderFrame()` also returns `false` until the pipeline has received its first video frame (§4.1). After the initial `PAUSED`, the application waits for `notifyFirstFrameReceived()` for the video source and then calls `renderFrame()` again. The request is not queued.
 
 `setVideoWindow()` returns `false` while capture is attached. Use application graphics to position capture output.
 
@@ -820,8 +833,11 @@ New capture, metric and timing operations can be unavailable on older middleware
 ### What changed in version 0.6
 
 - Stated in §5.3 that an early rejection from `allSourcesAttached()` does not use up the one successful call, and that the application can retry on the same pipeline and capture. Described `PAUSED` as the normal path after an accepted call.
-- Stated in §5.3 that fallback to video-plane output after a rejection or a failure needs a new pipeline, because there is no detach operation.
-- Stated in §5.3 that the initial `PAUSED` callback guarantees capture readiness: the pool exists and the client library holds its metadata before the application receives `PAUSED`. Before it, `getCapabilities()` returns `SESSION_NOT_READY` and `play()` and `renderFrame()` return `false`. A failure replaces `PAUSED` with `FAILURE`.
+- Stated in §5.3 that switching to video-plane output needs a new pipeline without a capture, because there is no detach operation.
+- Specified in §4.1 how an early `pause()` and `play()` after `allSourcesAttached()` behave, including back to back: accepted in the order received, no wait and no retry, the last command sets the target state, `PAUSED` is reported before `PLAYING`, and media requests start after `PAUSED`. A capture pipeline returns `false` from `play()` until the pool is configured.
+- Made the initial `PAUSED` conditional in §4.1, §4.3 and §5.3: after `allSourcesAttached()` returns `true`, the application receives `PAUSED` or `FAILURE`. Applications handle both callbacks, and destroy the pipeline after `FAILURE`.
+- Defined `renderFrame()` before media arrives (§4.1, §5.3): it returns `false` until the pipeline has received its first video frame. The application waits for `notifyFirstFrameReceived()` for the video source and calls it again. The server does not queue the request. This applies to every pipeline, because the initial `PAUSED` now comes before any media.
+- Stated in §5.3 that the pool exists and the client library holds its metadata before the application receives `PAUSED`, and that a failure replaces `PAUSED` with `FAILURE`. `getCapabilities()` is gated on the initial `PAUSED` callback and returns `SESSION_NOT_READY` before it. `play()` and `renderFrame()` are gated on pool configuration and return `false` until the server has configured the pool, so a call that arrives after the pool exists but before the callback succeeds.
 - Split §4.1 into the steps that are common to both versions, the Firebolt Media 8 flow (the application starts preparation with `pause()` or `play()`) and the Firebolt Media 9 flow (the server prepares the pipeline and the application waits for `IDLE` and `PAUSED`).
 - Labelled the `IDLE` and `PAUSED` rows of §4.3 with the Firebolt Media 8 and Firebolt Media 9 meaning.
 - Renamed section 4 to "Playback and media delivery". Added the pipeline-setup delta to section 2.
